@@ -23,7 +23,12 @@ import { HowToCombineModal } from './components/HowToCombineModal';
 import { FusionDock } from './components/FusionDock';
 import { ToastContainer } from './components/Toast';
 import { getInitialPresets } from './data/sampleStyles';
-import { exportToStrictCSV, exportToExtendedCSV, downloadCSV } from './utils/csv';
+import {
+  exportToStrictCSV,
+  exportToExtendedCSV,
+  downloadCSV,
+  deduplicateImportedPresets,
+} from './utils/csv';
 import { enrichPreset } from './utils/tagExtractor';
 import {
   loadCombinations,
@@ -527,12 +532,35 @@ export default function App() {
 
   // --- Import / Export Handlers ---
   const handleImport = (newPresets: StylePreset[], mode: 'append' | 'replace') => {
+    const { unique, skippedCount } = deduplicateImportedPresets(
+      newPresets,
+      mode === 'append' ? presets : []
+    );
+
     if (mode === 'replace') {
-      setPresets(newPresets);
-      showToast('Import Complete', `Replaced library with ${newPresets.length} presets`, 'success');
+      setPresets(unique);
+      showToast(
+        'Import Complete',
+        `Replaced library with ${unique.length} preset${unique.length === 1 ? '' : 's'}${
+          skippedCount > 0 ? ` (${skippedCount} duplicate${skippedCount === 1 ? '' : 's'} ignored)` : ''
+        }`,
+        'success'
+      );
+    } else if (unique.length === 0) {
+      showToast(
+        'Duplicates Ignored',
+        `Skipped ${skippedCount} duplicate preset${skippedCount === 1 ? '' : 's'} already in your library.`,
+        'info'
+      );
     } else {
-      setPresets((prev) => [...newPresets, ...prev]);
-      showToast('Import Complete', `Appended ${newPresets.length} presets to library`, 'success');
+      setPresets((prev) => [...unique, ...prev]);
+      showToast(
+        'Import Complete',
+        `Appended ${unique.length} preset${unique.length === 1 ? '' : 's'}${
+          skippedCount > 0 ? ` (${skippedCount} duplicate${skippedCount === 1 ? '' : 's'} ignored)` : ''
+        }`,
+        'success'
+      );
     }
   };
 
@@ -966,6 +994,7 @@ export default function App() {
       <ImportModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
+        existingPresets={presets}
         onImport={handleImport}
       />
 

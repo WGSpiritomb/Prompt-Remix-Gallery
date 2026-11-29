@@ -84,8 +84,57 @@ export function parseCSV(csvText: string): string[][] {
   return rows;
 }
 
+export function normalizePresetNameForDedup(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+export function normalizePresetPromptForDedup(prompt: string): string {
+  return prompt.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 /**
- * Parse styles.csv text into StylePreset array with validation and header detection
+ * Filters out duplicate presets (by normalized name or normalized positive prompt)
+ * against both an existing list and earlier items within the incoming batch.
+ */
+export function deduplicateImportedPresets(
+  incoming: StylePreset[],
+  existing: StylePreset[] = []
+): { unique: StylePreset[]; skippedCount: number } {
+  const seenNames = new Set<string>();
+  const seenPrompts = new Set<string>();
+
+  for (const item of existing) {
+    const normName = normalizePresetNameForDedup(item.name || '');
+    const normPrompt = normalizePresetPromptForDedup(item.prompt || '');
+    if (normName) seenNames.add(normName);
+    if (normPrompt) seenPrompts.add(normPrompt);
+  }
+
+  const unique: StylePreset[] = [];
+  let skippedCount = 0;
+
+  for (const preset of incoming) {
+    const normName = normalizePresetNameForDedup(preset.name || '');
+    const normPrompt = normalizePresetPromptForDedup(preset.prompt || '');
+
+    const isDupName = Boolean(normName && seenNames.has(normName));
+    const isDupPrompt = Boolean(normPrompt && seenPrompts.has(normPrompt));
+
+    if (isDupName || isDupPrompt) {
+      skippedCount++;
+      continue;
+    }
+
+    if (normName) seenNames.add(normName);
+    if (normPrompt) seenPrompts.add(normPrompt);
+    unique.push(preset);
+  }
+
+  return { unique, skippedCount };
+}
+
+/**
+ * Parse styles.csv text into StylePreset array with validation, header detection, and duplicate filtering
  */
 export function parseStylesCSV(csvText: string): CSVParseResult {
   const errors: string[] = [];
@@ -97,6 +146,7 @@ export function parseStylesCSV(csvText: string): CSVParseResult {
       errors: ['The CSV file is empty.'],
       totalRows: 0,
       validRows: 0,
+      duplicatesSkipped: 0,
     };
   }
 
@@ -108,6 +158,7 @@ export function parseStylesCSV(csvText: string): CSVParseResult {
       errors: ['No rows could be parsed from the CSV file.'],
       totalRows: 0,
       validRows: 0,
+      duplicatesSkipped: 0,
     };
   }
 
@@ -140,7 +191,10 @@ export function parseStylesCSV(csvText: string): CSVParseResult {
   }
 
   const dataRows = hasHeaders ? rawRows.slice(1) : rawRows;
-  let totalRows = dataRows.length;
+  const totalRows = dataRows.length;
+  const seenNames = new Set<string>();
+  const seenPrompts = new Set<string>();
+  let duplicatesSkipped = 0;
 
   dataRows.forEach((row, idx) => {
     const rowNum = hasHeaders ? idx + 2 : idx + 1;
@@ -160,6 +214,17 @@ export function parseStylesCSV(csvText: string): CSVParseResult {
       return;
     }
 
+    const normName = normalizePresetNameForDedup(name);
+    const normPrompt = normalizePresetPromptForDedup(prompt);
+
+    if ((normName && seenNames.has(normName)) || (normPrompt && seenPrompts.has(normPrompt))) {
+      duplicatesSkipped++;
+      return;
+    }
+
+    if (normName) seenNames.add(normName);
+    if (normPrompt) seenPrompts.add(normPrompt);
+
     presets.push({
       id: `style_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 7)}`,
       name: name || `Preset #${presets.length + 1}`,
@@ -175,6 +240,7 @@ export function parseStylesCSV(csvText: string): CSVParseResult {
     errors,
     totalRows,
     validRows: presets.length,
+    duplicatesSkipped,
   };
 }
 

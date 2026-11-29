@@ -57,6 +57,7 @@ export interface CSVParseResult {
   errors: string[];
   totalRows: number;
   validRows: number;
+  duplicatesSkipped?: number;
   ignoredHeaders?: string[];
 }
 

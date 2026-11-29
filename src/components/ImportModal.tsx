@@ -1,4 +1,4 @@
-import { useState, useRef, DragEvent, ChangeEvent } from 'react';
+import { useState, useRef, useMemo, DragEvent, ChangeEvent } from 'react';
 import {
   Upload,
   FileSpreadsheet,
@@ -12,13 +12,14 @@ import {
   Info,
 } from 'lucide-react';
 import { StylePreset } from '../types';
-import { parseStylesCSV, downloadCSV } from '../utils/csv';
+import { parseStylesCSV, downloadCSV, deduplicateImportedPresets } from '../utils/csv';
 import { enrichPreset } from '../utils/tagExtractor';
 import { getInitialPresets } from '../data/sampleStyles';
 
 interface ImportModalProps {
   isOpen: boolean;
   onClose: () => void;
+  existingPresets?: StylePreset[];
   onImport: (newPresets: StylePreset[], mode: 'append' | 'replace') => void;
 }
 
@@ -27,7 +28,12 @@ const SAMPLE_CSV_CONTENT = `name,prompt,negative_prompt
 "Art Nouveau Elegance","{prompt}, elegant art nouveau style, floral borders, gold leaf, masterpiece, by Alphonse Mucha","photograph, 3d render, lowres"
 "Studio Ghibli Pastoral","{prompt}, anime scenic landscape, lush hills, fluffy clouds, Studio Ghibli style, by Hayao Miyazaki","gritty, dark, photorealistic, 3d cgi"`;
 
-export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
+export function ImportModal({
+  isOpen,
+  onClose,
+  existingPresets = [],
+  onImport,
+}: ImportModalProps) {
   const [importTab, setImportTab] = useState<'file' | 'paste'>('file');
   const [dragOver, setDragOver] = useState(false);
   const [rawText, setRawText] = useState('');
@@ -35,10 +41,25 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
   const [parsedPreview, setParsedPreview] = useState<{
     presets: StylePreset[];
     errors: string[];
+    duplicatesInCsv: number;
     fileName?: string;
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const previewDedup = useMemo(() => {
+    if (!parsedPreview) {
+      return { unique: [] as StylePreset[], totalIgnored: 0 };
+    }
+    const { unique, skippedCount } = deduplicateImportedPresets(
+      parsedPreview.presets,
+      importMode === 'append' ? existingPresets : []
+    );
+    return {
+      unique,
+      totalIgnored: parsedPreview.duplicatesInCsv + skippedCount,
+    };
+  }, [parsedPreview, importMode, existingPresets]);
 
   if (!isOpen) return null;
 
@@ -52,6 +73,7 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
         setParsedPreview({
           presets: enriched,
           errors: result.errors,
+          duplicatesInCsv: result.duplicatesSkipped || 0,
           fileName: file.name,
         });
       }
@@ -81,13 +103,15 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
     setParsedPreview({
       presets: enriched,
       errors: result.errors,
+      duplicatesInCsv: result.duplicatesSkipped || 0,
       fileName: 'Pasted CSV Data',
     });
   };
 
   const handleExecuteImport = () => {
-    if (!parsedPreview || parsedPreview.presets.length === 0) return;
-    onImport(parsedPreview.presets, importMode);
+    if (!parsedPreview || previewDedup.unique.length === 0) return;
+    onImport(previewDedup.unique, importMode);
+    setParsedPreview(null);
     onClose();
   };
 
@@ -96,6 +120,7 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
     setParsedPreview({
       presets: samples,
       errors: [],
+      duplicatesInCsv: 0,
       fileName: 'Curated Starter Styles.csv (24 presets)',
     });
   };
@@ -269,7 +294,12 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
                   <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
                   <div>
                     <p className="text-xs font-bold text-zinc-100">
-                      Successfully parsed {parsedPreview.presets.length} presets
+                      Ready to import {previewDedup.unique.length} preset{previewDedup.unique.length === 1 ? '' : 's'}
+                      {previewDedup.totalIgnored > 0 && (
+                        <span className="text-amber-400 font-medium">
+                          {' '}· {previewDedup.totalIgnored} duplicate{previewDedup.totalIgnored === 1 ? '' : 's'} ignored
+                        </span>
+                      )}
                     </p>
                     <p className="text-[11px] text-zinc-500 font-mono">
                       Source: {parsedPreview.fileName || 'CSV File'}
@@ -301,16 +331,24 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
 
               {/* Sample list of detected items */}
               <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 max-h-48 overflow-y-auto divide-y divide-zinc-900 text-xs">
-                {parsedPreview.presets.slice(0, 5).map((preset, i) => (
-                  <div key={i} className="py-2 first:pt-0 last:pb-0">
-                    <p className="font-bold text-zinc-200">{preset.name}</p>
-                    <p className="text-[11px] text-zinc-400 font-mono truncate">{preset.prompt}</p>
-                  </div>
-                ))}
-                {parsedPreview.presets.length > 5 && (
-                  <p className="pt-2 text-center text-zinc-500 text-[11px]">
-                    ...and {parsedPreview.presets.length - 5} more presets
+                {previewDedup.unique.length === 0 ? (
+                  <p className="py-3 text-center text-zinc-500">
+                    All presets in this CSV already exist in your library and will be ignored.
                   </p>
+                ) : (
+                  <>
+                    {previewDedup.unique.slice(0, 5).map((preset, i) => (
+                      <div key={i} className="py-2 first:pt-0 last:pb-0">
+                        <p className="font-bold text-zinc-200">{preset.name}</p>
+                        <p className="text-[11px] text-zinc-400 font-mono truncate">{preset.prompt}</p>
+                      </div>
+                    ))}
+                    {previewDedup.unique.length > 5 && (
+                      <p className="pt-2 text-center text-zinc-500 text-[11px]">
+                        ...and {previewDedup.unique.length - 5} more presets
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -386,9 +424,14 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
                   type="button"
                   id="confirm-import-btn"
                   onClick={handleExecuteImport}
-                  className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white shadow-lg shadow-cyan-950/50 transition-all"
+                  disabled={previewDedup.unique.length === 0}
+                  className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-lg shadow-cyan-950/50 transition-all"
                 >
-                  <span>Import {parsedPreview.presets.length} Presets</span>
+                  <span>
+                    {previewDedup.unique.length === 0
+                      ? 'No New Presets'
+                      : `Import ${previewDedup.unique.length} Preset${previewDedup.unique.length === 1 ? '' : 's'}`}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               )}
