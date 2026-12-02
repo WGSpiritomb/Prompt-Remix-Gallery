@@ -14,6 +14,7 @@ import {
   Dices,
   AlertTriangle,
   HelpCircle,
+  Sliders,
 } from 'lucide-react';
 import { StylePreset, BlendMode } from '../types';
 import {
@@ -29,6 +30,7 @@ import {
   isAlreadyMixedFusion,
   filterMixablePresets,
   getPresetArtists,
+  getStyleMixFusionUsageMap,
 } from '../utils/styleCombiner';
 import { ImageWithFallback } from './ArtworkPlaceholder';
 
@@ -64,7 +66,8 @@ interface PickerSlotProps {
   slot: 'A' | 'B';
   selected: StylePreset | null;
   otherSelected: StylePreset | null;
-  mixablePresets: StylePreset[];
+  eligiblePresets: StylePreset[];
+  fusionUsageMap: Map<string, number>;
   isLocked: boolean;
   isOpen: boolean;
   onToggleOpen: () => void;
@@ -79,7 +82,8 @@ function CombinerSlotCard({
   slot,
   selected,
   otherSelected,
-  mixablePresets,
+  eligiblePresets,
+  fusionUsageMap,
   isLocked,
   isOpen,
   onToggleOpen,
@@ -112,10 +116,11 @@ function CombinerSlotCard({
   }, [isOpen, onClosePicker]);
 
   const artists = useMemo(() => getPresetArtists(selected).slice(0, 4), [selected]);
+  const selectedFusionCount = selected ? fusionUsageMap.get(selected.id) || 0 : 0;
 
   const sortedOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const mapped = mixablePresets
+    const mapped = eligiblePresets
       .map((preset) => {
         const isSameAsOther = otherSelected ? preset.id === otherSelected.id : false;
         const shared =
@@ -126,9 +131,11 @@ function CombinerSlotCard({
           ? `Shares artist: ${shared[0]}`
           : null;
         const presetArtists = getPresetArtists(preset);
+        const fusionCount = fusionUsageMap.get(preset.id) || 0;
         return {
           preset,
           presetArtists,
+          fusionCount,
           disabledReason,
           isSelected: selected?.id === preset.id,
         };
@@ -151,7 +158,7 @@ function CombinerSlotCard({
     });
 
     return mapped;
-  }, [mixablePresets, otherSelected, query, selected?.id, slot]);
+  }, [eligiblePresets, fusionUsageMap, otherSelected, query, selected?.id, slot]);
 
   return (
     <div
@@ -164,7 +171,7 @@ function CombinerSlotCard({
     >
       {/* Top slot bar: Label + Lock + Roll */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-zinc-800/80">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <span
             className={`text-[11px] font-semibold uppercase tracking-wider ${
               slot === 'A' ? 'text-indigo-400' : 'text-purple-400'
@@ -172,14 +179,14 @@ function CombinerSlotCard({
           >
             Style {slot}
           </span>
-          {isLocked && (
-            <span className="text-[11px] font-medium text-amber-400">
-              Pinned
+          {selected && (
+            <span className="text-[11px] text-zinc-500 tabular-nums truncate">
+              · {selectedFusionCount} {selectedFusionCount === 1 ? 'fusion' : 'fusions'}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             id={`slot-${slot.toLowerCase()}-lock-btn`}
@@ -261,7 +268,7 @@ function CombinerSlotCard({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search styles or artists for Style ${slot}...`}
+              placeholder={`Search eligible mixes for Style ${slot}...`}
               className="w-full bg-transparent text-xs text-white placeholder-zinc-500 focus:outline-none py-1"
             />
             {query && (
@@ -277,11 +284,11 @@ function CombinerSlotCard({
 
           <div className="max-h-64 overflow-y-auto divide-y divide-zinc-900">
             {sortedOptions.length === 0 ? (
-              <div className="py-6 text-center text-xs text-zinc-500">
-                No matching styles found.
+              <div className="py-6 text-center text-xs text-zinc-500 px-3">
+                No style mixes match this search and usage filter.
               </div>
             ) : (
-              sortedOptions.map(({ preset, presetArtists, disabledReason, isSelected }) => (
+              sortedOptions.map(({ preset, presetArtists, fusionCount, disabledReason, isSelected }) => (
                 <button
                   key={preset.id}
                   type="button"
@@ -307,7 +314,12 @@ function CombinerSlotCard({
                     />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium text-white truncate">{preset.name}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-white truncate">{preset.name}</p>
+                      <span className="text-[11px] font-mono tabular-nums text-zinc-500 shrink-0">
+                        {fusionCount} {fusionCount === 1 ? 'fusion' : 'fusions'}
+                      </span>
+                    </div>
                     <p className="text-[11px] truncate text-zinc-400">
                       {disabledReason
                         ? disabledReason
@@ -360,6 +372,31 @@ export function StyleCombinerModal({
 
   // Only valid non-Base, non-Fusion presets can participate in mixing
   const mixablePresets = useMemo(() => filterMixablePresets(presets), [presets]);
+
+  // Count how many fusions each style mix has already been used in
+  const fusionUsageMap = useMemo(() => getStyleMixFusionUsageMap(presets), [presets]);
+
+  const maxObservedFusionUsage = useMemo(() => {
+    let max = 0;
+    for (const preset of mixablePresets) {
+      const count = fusionUsageMap.get(preset.id) || 0;
+      if (count > max) max = count;
+    }
+    return max;
+  }, [mixablePresets, fusionUsageMap]);
+
+  // Slider max notch = "All mixes (no limit)"; values 1..(sliderMax - 1) mean "used in < N fusions"
+  const sliderMax = Math.max(3, maxObservedFusionUsage) + 1;
+  const [maxUsageLimit, setMaxUsageLimit] = useState<number | null>(null);
+
+  const isUsageFilterActive = maxUsageLimit !== null && maxUsageLimit < sliderMax;
+  const usageSliderValue = isUsageFilterActive ? maxUsageLimit : sliderMax;
+
+  // Eligible mixes under the slider threshold
+  const eligibleMixes = useMemo(() => {
+    if (!isUsageFilterActive || maxUsageLimit === null) return mixablePresets;
+    return mixablePresets.filter((p) => (fusionUsageMap.get(p.id) || 0) < maxUsageLimit);
+  }, [mixablePresets, fusionUsageMap, isUsageFilterActive, maxUsageLimit]);
 
   // Initialize when modal opens
   useEffect(() => {
@@ -456,14 +493,15 @@ export function StyleCombinerModal({
     return mergeNegativePrompts(styleA.negative_prompt, styleB.negative_prompt);
   }, [styleA, styleB]);
 
+  // Compatible counts strictly from eligible mixes passing the slider filter
   const compatibleCountForA = useMemo(
-    () => (styleA ? getCompatibleStylesFor(styleA, mixablePresets).length : 0),
-    [styleA, mixablePresets]
+    () => (styleA ? getCompatibleStylesFor(styleA, eligibleMixes).length : 0),
+    [styleA, eligibleMixes]
   );
 
   const compatibleCountForB = useMemo(
-    () => (styleB ? getCompatibleStylesFor(styleB, mixablePresets).length : 0),
-    [styleB, mixablePresets]
+    () => (styleB ? getCompatibleStylesFor(styleB, eligibleMixes).length : 0),
+    [styleB, eligibleMixes]
   );
 
   if (!isOpen) return null;
@@ -491,7 +529,7 @@ export function StyleCombinerModal({
     const currentId = slotToRoll === 'A' ? styleA?.id : styleB?.id;
     if (!anchor) return;
 
-    const partner = findRandomCompatiblePartner(anchor, mixablePresets, currentId);
+    const partner = findRandomCompatiblePartner(anchor, eligibleMixes, currentId);
     if (!partner) return;
 
     pushHistory();
@@ -514,7 +552,7 @@ export function StyleCombinerModal({
 
     const excludePair: [string, string] | undefined =
       styleA && styleB ? [styleA.id, styleB.id] : undefined;
-    const pair = findRandomCompatiblePair(mixablePresets, excludePair);
+    const pair = findRandomCompatiblePair(eligibleMixes, excludePair);
     if (pair) {
       pushHistory();
       setStyleAId(pair[0].id);
@@ -600,7 +638,7 @@ export function StyleCombinerModal({
       ? compatibleCountForA > 0
       : lockedSlot === 'B'
       ? compatibleCountForB > 0
-      : mixablePresets.length >= 2;
+      : eligibleMixes.length >= 2;
 
   return (
     <div
@@ -617,7 +655,7 @@ export function StyleCombinerModal({
               Style Combiner
             </h2>
             <span className="text-xs text-zinc-500 tabular-nums hidden sm:inline">
-              {mixablePresets.length} mixable styles
+              {eligibleMixes.length} of {mixablePresets.length} mixes eligible
             </span>
           </div>
 
@@ -648,13 +686,14 @@ export function StyleCombinerModal({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {/* Style Pair Selection */}
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <CombinerSlotCard
                 slot="A"
                 selected={styleA}
                 otherSelected={styleB}
-                mixablePresets={mixablePresets}
+                eligiblePresets={eligibleMixes}
+                fusionUsageMap={fusionUsageMap}
                 isLocked={lockedSlot === 'A'}
                 isOpen={openPickerSlot === 'A'}
                 onToggleOpen={() =>
@@ -687,7 +726,8 @@ export function StyleCombinerModal({
                 slot="B"
                 selected={styleB}
                 otherSelected={styleA}
-                mixablePresets={mixablePresets}
+                eligiblePresets={eligibleMixes}
+                fusionUsageMap={fusionUsageMap}
                 isLocked={lockedSlot === 'B'}
                 isOpen={openPickerSlot === 'B'}
                 onToggleOpen={() =>
@@ -702,6 +742,47 @@ export function StyleCombinerModal({
                 onRollSingle={() => handleRollSingleSlot('B')}
                 canRollSingle={compatibleCountForA > 0}
               />
+            </div>
+
+            {/* Fusion Usage Limit Slider */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800/80">
+              <div className="flex items-center gap-2 text-xs">
+                <Sliders className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span className="text-zinc-300 font-medium">Max Mix Fusions:</span>
+                <span className="font-mono tabular-nums text-indigo-300">
+                  {isUsageFilterActive
+                    ? usageSliderValue === 1
+                      ? 'Under 1 fusion (0 only)'
+                      : `Under ${usageSliderValue} fusions`
+                    : 'All mixes (no limit)'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2.5 flex-1 sm:max-w-xs">
+                <input
+                  id="mix-fusion-limit-slider"
+                  type="range"
+                  min={1}
+                  max={sliderMax}
+                  step={1}
+                  value={usageSliderValue}
+                  onChange={(e) => {
+                    const val = parseInt(e.target.value, 10);
+                    setMaxUsageLimit(val >= sliderMax ? null : val);
+                  }}
+                  className="w-full accent-indigo-500 cursor-pointer"
+                  aria-label="Only include style mixes used under a certain number of fusions"
+                />
+                {isUsageFilterActive && (
+                  <button
+                    type="button"
+                    onClick={() => setMaxUsageLimit(null)}
+                    className="text-[11px] text-zinc-400 hover:text-white shrink-0"
+                  >
+                    All
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Lock & Roll Bar */}
@@ -764,7 +845,8 @@ export function StyleCombinerModal({
                 <button
                   type="button"
                   onClick={handleTryRandom}
-                  className="shrink-0 px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-medium transition-colors"
+                  disabled={!canTryRandom}
+                  className="shrink-0 px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-medium transition-colors disabled:opacity-40"
                 >
                   Find Compatible
                 </button>

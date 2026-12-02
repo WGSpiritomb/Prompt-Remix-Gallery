@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Zap, Layers, Trash2, Sparkles } from 'lucide-react';
+import { Zap, Layers, Sparkles } from 'lucide-react';
 import {
   StylePreset,
   ViewMode,
@@ -84,8 +84,6 @@ export default function App() {
     const saved = localStorage.getItem(MAIN_TAB_KEY);
     return saved === 'fusions' ? 'fusions' : 'styles';
   });
-
-  const [confirmPurgeFusions, setConfirmPurgeFusions] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(VIEW_MODE_KEY);
@@ -782,74 +780,6 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
-        {/* Fusions Tab Dedicated Header Banner */}
-        {activeTab === 'fusions' && (
-          <div className="mb-5 p-4 rounded-2xl bg-gradient-to-r from-purple-950/40 via-zinc-950 to-indigo-950/30 border border-purple-500/20 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-purple-500/20 border border-purple-500/30 flex items-center justify-center text-purple-300">
-                  <Zap className="w-4 h-4 fill-purple-400 text-purple-400" />
-                </div>
-                <h2 className="text-base font-bold text-white tracking-tight">Style Fusions</h2>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-950 text-purple-300 border border-purple-800">
-                  {presets.filter(isFusionPreset).length} Fusions
-                </span>
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-400 border border-zinc-800">
-                  Excluded from styles.csv export
-                </span>
-              </div>
-              <p className="text-xs text-zinc-400 mt-1">
-                Fusions are created by mixing two 3-artist styles. Fusions are stored on this separate tab and cannot be used as parents for further mixing.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                id="fusions-tab-mix-new-btn"
-                onClick={() => handleOpenCombiner()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-950/50 transition-all hover:scale-[1.02]"
-                title="Open 2-Style Fusion Combiner"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Mix New Fusion</span>
-              </button>
-
-              {presets.filter(isFusionPreset).length > 0 && (
-                confirmPurgeFusions ? (
-                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-rose-950/80 border border-rose-800">
-                    <span className="text-[11px] text-rose-300 px-1 font-medium">Delete all fusions?</span>
-                    <button
-                      onClick={() => {
-                        handleDeleteAllSavedFusions();
-                        setConfirmPurgeFusions(false);
-                      }}
-                      className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-500 transition-colors"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      onClick={() => setConfirmPurgeFusions(false)}
-                      className="px-2 py-0.5 rounded-lg bg-zinc-800 text-zinc-300 text-[11px] hover:text-white transition-colors"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    id="fusions-tab-clear-all-btn"
-                    onClick={() => setConfirmPurgeFusions(true)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-rose-300 bg-rose-950/30 hover:bg-rose-950/60 border border-rose-800/40 transition-colors"
-                    title="Delete all blended fusions"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                    <span>Clear Fusions</span>
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-        )}
-
         {/* Search & Filter Bar */}
         <FilterBar
           search={search}

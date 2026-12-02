@@ -960,3 +960,117 @@ export function buildThreeArtistNegativePrompt(
   return 'blurry, low quality, deformed, bad anatomy, bad hands, watermark, signature, out of focus, duplicate';
 }
 
+export interface ArtistUsageStats {
+  mixes: number;
+  fusions: number;
+  total: number;
+}
+
+/**
+ * Counts how many mixes and fusions each artist has already been used in.
+ * Multi-artist presets (e.g. 3-artist mixes) count toward `mixes`;
+ * fusion presets count toward `fusions`. Single-artist presets stay at 0 mix/fusion uses.
+ */
+export function getArtistUsageMap(presets: StylePreset[]): Map<string, ArtistUsageStats> {
+  const usageMap = new Map<string, ArtistUsageStats>();
+
+  for (const preset of presets) {
+    if (isBaseStyleIgnoredForMixing(preset)) continue;
+
+    const isFusion = isFusionPreset(preset);
+    const artists = getPresetArtists(preset);
+    if (artists.length === 0) continue;
+
+    const isMix = !isFusion && (isThreeArtistMix(preset) || artists.length >= 2);
+    if (!isMix && !isFusion) continue;
+
+    const seenInPreset = new Set<string>();
+    for (const rawArtist of artists) {
+      const key = normalizeArtistForComparison(rawArtist) || rawArtist.toLowerCase().trim();
+      if (!key || seenInPreset.has(key)) continue;
+      seenInPreset.add(key);
+
+      const entry = usageMap.get(key) || { mixes: 0, fusions: 0, total: 0 };
+      if (isFusion) {
+        entry.fusions += 1;
+      } else {
+        entry.mixes += 1;
+      }
+      entry.total = entry.mixes + entry.fusions;
+      usageMap.set(key, entry);
+    }
+  }
+
+  return usageMap;
+}
+
+/**
+ * Looks up mix/fusion usage stats for a given artist name.
+ */
+export function getArtistUsageForName(
+  artistName: string,
+  usageMap: Map<string, ArtistUsageStats>
+): ArtistUsageStats {
+  if (!artistName) return { mixes: 0, fusions: 0, total: 0 };
+  const key = normalizeArtistForComparison(artistName) || artistName.toLowerCase().trim();
+  return usageMap.get(key) || { mixes: 0, fusions: 0, total: 0 };
+}
+
+/**
+ * Counts how many saved fusions in the library already use each style mix preset.
+ */
+export function getStyleMixFusionUsageMap(presets: StylePreset[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  const nonFusions = presets.filter((p) => !isFusionPreset(p));
+  const byId = new Set(nonFusions.map((p) => p.id));
+  const byNameLower = new Map<string, string[]>();
+
+  for (const p of nonFusions) {
+    const key = p.name.trim().toLowerCase();
+    const list = byNameLower.get(key) || [];
+    list.push(p.id);
+    byNameLower.set(key, list);
+  }
+
+  for (const preset of presets) {
+    if (!isFusionPreset(preset)) continue;
+
+    const matchedIds = new Set<string>();
+
+    if (Array.isArray(preset.parentStyleIds)) {
+      for (const pid of preset.parentStyleIds) {
+        if (pid && byId.has(pid)) {
+          matchedIds.add(pid);
+        }
+      }
+    }
+
+    if (matchedIds.size === 0 && Array.isArray(preset.parentStyleNames)) {
+      for (const pname of preset.parentStyleNames) {
+        const ids = byNameLower.get((pname || '').trim().toLowerCase());
+        if (ids) {
+          ids.forEach((id) => matchedIds.add(id));
+        }
+      }
+    }
+
+    if (matchedIds.size === 0 && preset.name.includes(' + ')) {
+      const stripped = preset.name.replace(/\s*(?:fusion|blend)\s*$/i, '').trim();
+      const parts = stripped.split(/\s+\+\s+/);
+      for (const part of parts) {
+        const ids = byNameLower.get(part.trim().toLowerCase());
+        if (ids) {
+          ids.forEach((id) => matchedIds.add(id));
+        }
+      }
+    }
+
+    for (const id of matchedIds) {
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+  }
+
+  return counts;
+}
+
+
